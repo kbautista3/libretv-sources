@@ -11,18 +11,21 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Validate sources & regenerate libretv-sources.json
+      - name: Run LibreTV Source Hunter (L1/L2/L3 + Repo Crawl)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/validate_sources.py
       - name: Commit & push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add libretv-sources.json candidates.json
+          git add libretv-sources.json candidates.json reports/latest.md
           if git diff --cached --quiet; then
             echo "No changes"
           else
