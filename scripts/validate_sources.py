@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# LibreTV Source Hunter (inspired by lx-hunter) - run daily by GitHub Actions
-# Stage 1: L1 Catalog + L2 Real Search + L3 M3U8/Segment Deep Probe + Quality Score + liveSources preservation
+# LibreTV Source Hunter v2.1 (inspired by lx-hunter) - run daily by GitHub Actions
+# Stage 1: L1 Catalog + L2 Real Search (with title relevance check) + L3 M3U8/Segment Deep Probe + Quality Score + liveSources preservation
 # Stage 2: Persistent state (failStreak 3-round grace, 7-day retention) + Markdown diagnostic report
-# Stage 3: Configurable upstream feeds + GitHub repository tree crawling with quota check & SHA-256 content dedupe
+# Stage 3: Multi-ecosystem recursive harvesting (TVBox / LunaTV / MoonTV / KVideo / ZY-Player / Ziyuanzhan) + GitHub tree crawl with SHA-256 dedupe
 import hashlib, json, os, re, ssl, socket, time, urllib.request, urllib.parse, urllib.error
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -19,17 +19,48 @@ REPORT_PATH = os.path.join(ROOT if os.path.basename(HERE) == "scripts" else HERE
 
 SEED = [
     ("非凡二月红", "http://ffzy5.tv/api.php/provide/vod"),
+    ("非凡资源HTTPS", "https://ffzy5.tv/api.php/provide/vod"),
     ("非凡采集", "http://ffzy.tv/api.php/provide/vod"),
-    ("虎牙采集", "https://www.huyaapi.com/api.php/provide/vod/from/hym3u8"),
-    ("极速采集", "https://jszyapi.com/api.php/provide/vod"),
+    ("非凡API", "https://api.ffzyapi.com/api.php/provide/vod"),
+    ("无广非凡线", "https://yonghu.ffzyapi8.com/api.php/provide/vod/from/ffm3u8/at/json"),
+    ("非凡资源1", "http://ffzy1.tv/api.php/provide/vod"),
     ("360采集", "https://360zy.com/api.php/provide/vod"),
+    ("360资源站", "https://360zyzz.com/api.php/provide/vod"),
     ("火狐采集", "https://hhzyapi.com/api.php/provide/vod"),
     ("百度采集", "https://api.apibdzy.com/api.php/provide/vod"),
     ("量子资源", "https://lzizy1.com/api.php/provide/vod"),
+    ("量子直连", "https://cj.lziapi.com/api.php/provide/vod"),
     ("红牛采集", "https://www.hongniuzy2.com/api.php/provide/vod"),
-    ("天涯资源", "http://tyyszy.com/api.php/provide/vod"),
+    ("红牛资源3", "https://www.hongniuzy3.com/api.php/provide/vod"),
+    ("红牛资源站", "http://hongniuzy2.com/api.php/provide/vod"),
+    ("红牛M3U8", "http://hongniuzy2.com/api.php/provide/vod/from/hnm3u8"),
+    ("U酷影视", "https://api.ukuapi88.com/api.php/provide/vod"),
+    ("爱奇艺资源", "https://iqiyizyapi.com/api.php/provide/vod"),
+    ("iqiyi资源", "https://www.iqiyizyapi.com/api.php/provide/vod"),
+    ("金鹰点播", "https://jinyingzy.com/api.php/provide/vod"),
+    ("金鹰HTTP", "http://jinyingzy.com/provide/vod"),
+    ("金鹰影视", "https://jyzyapi.com/provide/vod"),
+    ("金鹰云播", "https://jyzyapi.com/provide/vod/from/jinyingyun/at/json"),
+    ("金鹰M3U8", "http://jyzyapi.com/provide/vod/from/jinyingm3u8"),
+    ("大众资源", "https://cdn.dzzyapi.com/api.php/provide/vod"),
+    ("无尽影视", "https://api.wujinapi.com/api.php/provide/vod"),
+    ("无尽资源me", "https://api.wujinapi.me/api.php/provide/vod"),
+    ("无尽资源com", "https://wujinzy.com/api.php/provide/vod"),
+    ("樱花资源", "https://yhzy.cc/api.php/provide/vod"),
+    ("樱花动漫", "https://m3u8.apiyhzy.com/api.php/provide/vod"),
+    ("橘猫影视", "http://www.zitv.cc/api.php/provide/vod"),
+    ("虎牙资源站", "https://huyazy.net/api.php/provide/vod"),
+    ("豪华资源", "https://haohuazy.com/api.php/provide/vod"),
+    ("豪华采集", "https://hhzyapi.com/api.php/provide/vod/from/hhm3u8/at/json"),
+    ("速播采集", "https://subocj.com/api.php/provide/vod"),
+    ("速播资源站", "https://www.suboziyuan.net/api.php/provide/vod"),
+    ("魔都动漫", "https://caiji.moduapi.cc/api.php/provide/vod"),
+    ("魔都资源", "https://www.mdzyapi.com/api.php/provide/vod"),
+    ("淘片资源mc10", "https://taopianapi.com/cjapi/mc10/vod/json.html"),
+    ("淘片资源mc", "https://taopianapi.com/cjapi/mc/vod/json.html"),
+    ("猫眼资源top", "https://api.maoyanapi.top/api.php/provide/vod"),
+    ("猫眼资源com", "https://maoyanzy.com/api.php/provide/vod"),
     ("索尼采集", "https://suoniapi.com/api.php/provide/vod"),
-    ("非凡资源", "http://ffzy1.tv/api.php/provide/vod"),
     ("四九资源", "https://49zy1.com/api.php/provide/vod"),
     ("奇虎采集", "https://caiji.qhzyapi.com/api.php/provide/vod"),
     ("可可采集", "https://kekezy1.com/api.php/provide/vod"),
@@ -37,9 +68,18 @@ SEED = [
     ("暴风采集", "https://bfzyapi.com/api.php/provide/vod"),
     ("小胡资源", "http://c.xiaohu.icu/api.php/provide/vod"),
     ("卧龙资源", "https://wolongzyw.com/api.php/provide/vod"),
+    ("卧龙cc", "https://collect.wolongzy.cc/api.php/provide/vod"),
     ("天空资源", "https://api.tiankongapi.com/api.php/provide/vod"),
     ("极速资源", "https://api.jszyapi.com/api.php/provide/vod"),
-    ("量子直连", "https://cj.lziapi.com/api.php/provide/vod"),
+    ("iKun资源", "https://ikunzyapi.com/api.php/provide/vod"),
+    ("电影天堂", "http://caiji.dyttzyapi.com/api.php/provide/vod"),
+    ("快车资源", "https://caiji.kuaichezy.org/api.php/provide/vod"),
+    ("如意资源", "https://cj.rycjapi.com/api.php/provide/vod"),
+    ("新浪资源", "https://api.xinlangapi.com/xinlangapi.php/provide/vod"),
+    ("闪电资源", "https://xsd.sdzyapi.com/api.php/provide/vod"),
+    ("光速资源", "https://api.guangsuapi.com/api.php/provide/vod"),
+    ("牛牛资源", "https://api.niuniuzy.me/api.php/provide/vod"),
+    ("豆瓣资源", "https://caiji.dbzy5.com/api.php/provide/vod"),
 ]
 
 DEFAULT_FEEDS = [
@@ -48,21 +88,61 @@ DEFAULT_FEEDS = [
     "http://550.3vcn.work/wdjyys.json",
     "https://tv.203511.xyz/0821.json",
     "https://700sjro44343.vicp.fun/eggp/0211/tv.json",
+    "https://raw.githubusercontent.com/hafrey1/LunaTV-config/main/jin18.json",
+    "https://raw.githubusercontent.com/hafrey1/LunaTV-config/main/LunaTV-config.json",
+    "https://raw.githubusercontent.com/qianqikun/LunaTV-config/main/LunaTV-config.json",
+    "https://raw.githubusercontent.com/smallmain/moontv-aggr-config/main/full.json",
+    "https://raw.githubusercontent.com/smallmain/moontv-aggr-config/main/build/health-report.json",
+    "https://raw.githubusercontent.com/mylazily/ziyuanzhan/main/docs/data/sources.json",
+    "https://mylazily.github.io/ziyuanzhan/data/latest.json",
+    "https://www.ziyuanzu.com/api/v1/sources",
+    "https://raw.githubusercontent.com/haojun19980728-prog/libretv-source-list/main/libretv-sources.json",
+    "https://raw.githubusercontent.com/ljfbin2/tv-sources/main/sources.json",
+    "https://raw.githubusercontent.com/puppet680/KVideo-config/main/KVideo-config.json",
+    "https://raw.githubusercontent.com/335459215/kvideo-sources/main/sources.json",
+    "https://raw.githubusercontent.com/snowyang228/lunatv-config/main/config.json",
+    "https://raw.githubusercontent.com/zhw350442248/tvbox-source/main/tvbox-config-full.json",
+    "https://raw.githubusercontent.com/boderline7/kvideo-config/main/dist/kvideo-normal.json",
+    "https://raw.githubusercontent.com/vodtv/api/main/LunaTV-config.json",
+    "https://raw.githubusercontent.com/oooopera/moontv_config/main/input.json",
+    "https://raw.githubusercontent.com/heardic/shipinyuan/main/config.json",
+    "https://raw.githubusercontent.com/Stardm0/MoonTV/main/config.json",
+    "https://raw.githubusercontent.com/jeffernn/joyflix/main/config.json",
+    "https://raw.githubusercontent.com/katelya77/KatelyaTV/main/config.json",
+    "https://raw.githubusercontent.com/DaLongZhuaZi/moontv-config/main/config.json",
+    "https://raw.githubusercontent.com/haogege8888/KatelyaTV/main/config.json",
+    "https://raw.githubusercontent.com/vfdecl/zy-player-kankan-resource/master/resource.json",
+    "https://raw.githubusercontent.com/chaoyangya/zyplayer-repo/main/zyplayer-repo.json",
+    "https://raw.githubusercontent.com/YuanHsing/freed/master/TVBox/meow.json",
+    "https://raw.githubusercontent.com/gaotianliuyun/gao/master/0825.json",
 ]
 
 DEFAULT_REPOS = [
     "TVboxorg/TVbox",
     "liu673cn/box",
+    "gaotianliuyun/gao",
+    "YuanHsing/freed",
+    "hafrey1/LunaTV-config",
+    "smallmain/moontv-aggr-config",
+    "mylazily/ziyuanzhan",
+    "DaLongZhuaZi/moontv-config",
 ]
 
 DEFAULT_KEYWORDS = ["我的有罪之人", "向往的冒险", "凡人"]
 
-PROV = re.compile(r"/api\.php/provide/vod(?![^?#]*at/xml)", re.I)
+PROV = re.compile(
+    r"(/(?:api\.php|xinlangapi\.php|jacloudapi\.php)/provide/vod|/provide/vod|/cjapi/[^\"'\s<>]*/vod/json|/inc/api[^\s\"'<>]*\.php)(?![^?#]*at/xml)",
+    re.I,
+)
+ADULT_KW = re.compile(
+    r"(18\+|AV|色情|情色|成人|伦理|福利|羞羞|蜜桃|番号|麻豆|91|丝袜|玉足|内射|巨乳|人妻|性爱|淫|色猫|色窝|老色逼|黄瓜|辣椒|草莓|香蕉|桃花|杏吧|森林|乐播|大地|鲨鱼|奥斯卡|玉兔|番号|美少女|饮水机|优异|白嫖|幸资源|奶香|哥哥|滴滴|湿点|葡萄|鸡坤|细胞|无套|啪啪|口交|爆乳|绿帽|自慰|下海|插逼|骚逼|嫩妹|约炮|avre|lbapiby|apilj|fhapi|msnii|slapibf|jkun|xibao|putao|didizy|ggmmzy|naixx|xzybb|uyiapi|ysj8|ckzy|sav1024|laosebi|semao|ucazy|yutuzy|shayu|aosika|dadiapi|leboapi|xingba|taohuazy|xiangjiao|caomei|lajiao|huanggua|madou|mitao|xiuxiu|fqzy|bhziyuan|bttcj|xiaojizy|douapi|ddapi|jipinvip|heiliao|apilsb|apiyutu|lbapi9|thzy1|155api|danaizi)",
+    re.I,
+)
 PRIVATE_HOST = re.compile(
     r"^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|\[?::1\]?)$",
     re.I,
 )
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (LibreTV-Hunter/2.0)"}
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (LibreTV-Hunter/2.1)"}
 
 
 def load_config():
@@ -109,6 +189,11 @@ def clean_name(s, url):
     s = re.split(r"·|•", s)[0]
     s = re.sub(r"\s+", " ", s).strip()
     return s or url
+
+
+def is_adult_source(name, url, group=""):
+    combined = "%s %s %s" % (name or "", url or "", group or "")
+    return bool(ADULT_KW.search(combined))
 
 
 def is_private_or_invalid_url(url):
@@ -161,7 +246,7 @@ def tolerant(text):
 def extract(data, hint=""):
     res = []
 
-    def add(name, url):
+    def add(name, url, group=""):
         u = normalize(url)
         if not re.match(r"https?://", u, re.I):
             return
@@ -169,32 +254,39 @@ def extract(data, hint=""):
             return
         if not PROV.search(u):
             return
+        if is_adult_source(name, u, group):
+            return
         res.append({"name": clean_name(name, u), "url": u, "origin": hint})
 
-    if isinstance(data, list):
-        for it in data:
-            if isinstance(it, dict):
-                add(it.get("name"), it.get("baseUrl") or it.get("url") or it.get("api"))
-    elif isinstance(data, dict):
-        for s in data.get("sources") or []:
-            if isinstance(s, dict):
-                add(s.get("name"), s.get("url") or s.get("api") or s.get("baseUrl"))
-        for s in data.get("sites") or []:
-            if isinstance(s, dict):
-                add(s.get("name"), s.get("api") or s.get("url") or s.get("baseUrl"))
-        api_dict = data.get("api_site")
-        if isinstance(api_dict, dict):
-            for k, v in api_dict.items():
-                if isinstance(v, dict):
-                    add(v.get("name") or k, v.get("api") or v.get("url"))
+    def walk(node):
+        if isinstance(node, list):
+            for it in node:
+                walk(it)
+        elif isinstance(node, dict):
+            if node.get("group") == "premium" or node.get("is_adult") is True:
+                return
+            u = node.get("api") or node.get("url") or node.get("baseUrl") or node.get("ext")
+            n = node.get("name") or node.get("key")
+            grp = str(node.get("group") or "")
+            if isinstance(u, str) and PROV.search(u):
+                add(n, u, grp)
+            for k, v in node.items():
+                if isinstance(v, (dict, list)):
+                    if isinstance(v, dict) and not v.get("name") and isinstance(k, str):
+                        v = dict(v)
+                        v["name"] = k
+                    walk(v)
+
+    walk(data)
     return res
 
 
 def extract_regex_fallback(text, hint=""):
     res = []
-    for m in re.finditer(r"https?://[A-Za-z0-9._\-]+(?::\d+)?/[^\s\"'<>`]*?/api\.php/provide/vod[^\s\"'<>`]*", text, re.I):
+    pattern = r"https?://[A-Za-z0-9._\-]+(?::\d+)?(?:/[^\s\"'<>`]*?)?(?:/api\.php/provide/vod|/provide/vod|/cjapi/[^\s\"'<>`]*/vod/json[^\s\"'<>`]*|/inc/api[^\s\"'<>`]*\.php)[^\s\"'<>`]*"
+    for m in re.finditer(pattern, text, re.I):
         u = normalize(m.group(0))
-        if u and not is_private_or_invalid_url(u) and PROV.search(u):
+        if u and not is_private_or_invalid_url(u) and PROV.search(u) and not is_adult_source("", u):
             host = urllib.parse.urlsplit(u).hostname or u
             res.append({"name": host, "url": u, "origin": hint})
     return res
@@ -239,7 +331,7 @@ def should_scan_repo_blob(path, size, max_bytes):
         return False
     if not low.endswith(".json"):
         return False
-    if re.search(r"(tv|box|vod|source|site|api|official|config|m\.json|jsm\.json|XYQ|jar)", low):
+    if re.search(r"(tv|box|vod|source|site|api|official|config|full|lite|normal|latest|m\.json|jsm\.json|XYQ|jar)", low):
         return True
     return "/" not in low
 
@@ -304,7 +396,12 @@ def crawl_repos(cfg, seen_hashes):
                         data = json.loads(tolerant(txt))
                         got = extract(data, "repo:%s/%s" % (repo, p))
                     except Exception:
-                        got = extract_regex_fallback(txt, "repo:%s/%s" % (repo, p))
+                        pass
+                    got_re = extract_regex_fallback(txt, "repo:%s/%s" % (repo, p))
+                    existing_u = {x["url"] for x in got}
+                    for x in got_re:
+                        if x["url"] not in existing_u:
+                            got.append(x)
                     repo_got += len(got)
                     found.extend(got)
                 except Exception:
@@ -329,27 +426,42 @@ def harvest(cfg):
     feed_stats = {"feeds_total": len(feeds), "feeds_ok": 0, "dup_hash_skipped": 0, "extracted": 0}
     max_bytes = int((cfg.get("limits") or {}).get("max_file_bytes") or 1048576) * 4
 
-    for feed in feeds:
+    def fetch_one_feed(feed):
         try:
-            content_bytes = _open(feed, timeout=15).read(max_bytes)
-            h = hashlib.sha256(content_bytes).hexdigest()
-            if h in seen_hashes:
-                feed_stats["dup_hash_skipped"] += 1
-                print("[harvest] %s -> skipped (duplicate SHA-256)" % feed)
-                continue
-            seen_hashes.add(h)
-            raw = content_bytes.decode("utf-8-sig", "replace")
-            try:
-                data = json.loads(tolerant(raw))
-                got = extract(data, "feed:" + feed)
-            except Exception:
-                got = extract_regex_fallback(raw, "feed:" + feed)
-            feed_stats["feeds_ok"] += 1
-            feed_stats["extracted"] += len(got)
-            print("[harvest] %s -> %d" % (feed, len(got)))
-            pool += got
+            content_bytes = _open(feed, timeout=12).read(max_bytes)
+            return (feed, content_bytes, None)
         except Exception as e:
-            print("[harvest] %s -> %s: %s" % (feed, type(e).__name__, e))
+            return (feed, None, e)
+
+    with ThreadPoolExecutor(max_workers=12) as ex:
+        feed_results = list(ex.map(fetch_one_feed, feeds))
+
+    for feed, content_bytes, err in feed_results:
+        if err is not None or content_bytes is None:
+            print("[harvest] %s -> %s: %s" % (feed, type(err).__name__, err))
+            continue
+        h = hashlib.sha256(content_bytes).hexdigest()
+        if h in seen_hashes:
+            feed_stats["dup_hash_skipped"] += 1
+            print("[harvest] %s -> skipped (duplicate SHA-256)" % feed)
+            continue
+        seen_hashes.add(h)
+        raw = content_bytes.decode("utf-8-sig", "replace")
+        got = []
+        try:
+            data = json.loads(tolerant(raw))
+            got = extract(data, "feed:" + feed)
+        except Exception:
+            pass
+        got_re = extract_regex_fallback(raw, "feed:" + feed)
+        existing_u = {x["url"] for x in got}
+        for x in got_re:
+            if x["url"] not in existing_u:
+                got.append(x)
+        feed_stats["feeds_ok"] += 1
+        feed_stats["extracted"] += len(got)
+        print("[harvest] %s -> %d" % (feed, len(got)))
+        pool += got
 
     repo_got, repo_stats = crawl_repos(cfg, seen_hashes)
     pool += repo_got
@@ -400,7 +512,7 @@ def looks_like_media_segment(data_bytes, content_type=""):
     return False, "unknown_magic:%s" % data_bytes[:4].hex()
 
 
-def verify_m3u8_stream(play_url, timeout=8):
+def verify_m3u8_stream(play_url, timeout=6):
     t0 = time.time()
     try:
         if is_private_or_invalid_url(play_url):
@@ -414,7 +526,6 @@ def verify_m3u8_stream(play_url, timeout=8):
             pass
         txt = raw.decode("utf-8-sig", "replace")
         if "#EXTM3U" not in txt:
-            # Direct MP4/TS stream fallback
             ok_seg, magic = looks_like_media_segment(raw, ct)
             ms = int((time.time() - t0) * 1000)
             return (True, "direct_%s" % magic, ms) if ok_seg else (False, "not_m3u8(%s)" % magic, ms)
@@ -427,7 +538,6 @@ def verify_m3u8_stream(play_url, timeout=8):
         if is_private_or_invalid_url(first_ref):
             return False, "private_nested_url", int((time.time() - t0) * 1000)
 
-        # Nested sub-playlist
         if ".m3u8" in first_ref.split("?")[0].lower() or "#EXT-X-STREAM-INF" in txt:
             resp2 = _open(first_ref, timeout=timeout)
             txt2 = resp2.read(262144).decode("utf-8-sig", "replace")
@@ -445,7 +555,6 @@ def verify_m3u8_stream(play_url, timeout=8):
         if is_private_or_invalid_url(seg_url):
             return False, "private_seg_url", int((time.time() - t0) * 1000)
 
-        # Probe first 16KB of segment
         seg_resp = _open(seg_url, timeout=timeout, extra_headers={"Range": "bytes=0-16383"})
         seg_ct = ""
         try:
@@ -456,7 +565,6 @@ def verify_m3u8_stream(play_url, timeout=8):
         ms = int((time.time() - t0) * 1000)
 
         if has_aes:
-            # AES-128 encrypted TS segments do not start with raw 0x47; verify binary payload & non-HTML/JSON
             if len(seg_bytes) >= 512 and not any(b in seg_ct.lower() for b in ("text/html", "application/json")):
                 head_s = seg_bytes[:32].lstrip().lower()
                 if not (head_s.startswith(b"<!doctype") or head_s.startswith(b"<html") or head_s.startswith(b"{\"")):
@@ -465,7 +573,6 @@ def verify_m3u8_stream(play_url, timeout=8):
         ok_seg, magic = looks_like_media_segment(seg_bytes, seg_ct)
         if ok_seg:
             return True, "m3u8+%s" % magic, ms
-        # Common CDN image-header disguise (PNG/JPEG/GIF/BMP header prepended to TS segment)
         if len(seg_bytes) >= 1024:
             if seg_bytes[:8] == b"\x89PNG\r\n\x1a\n":
                 return True, "m3u8+png_ts_disguise", ms
@@ -497,20 +604,28 @@ def probe_full(url, keywords):
         "score": 0,
         "detail": "n/a",
     }
+    sep = "&" if "?" in url else "?"
 
-    # L1: Catalog check (?ac=list or ?ac=videolist)
+    # L1: Catalog check (ac=list or ac=videolist)
     l1_items = []
     l1_reason = "n/a"
-    for idx_ac, ac in enumerate(("?ac=list", "?ac=videolist")):
+    for ac in ("ac=list", "ac=videolist"):
         t0 = time.time()
         try:
-            body = _open(url + ac, timeout=6).read(524288).decode("utf-8-sig", "replace")
+            body = _open("%s%s%s" % (url, sep, ac), timeout=6).read(1048576).decode("utf-8-sig", "replace").lstrip()
             ms = int((time.time() - t0) * 1000)
             j = json.loads(body)
             code = j.get("code")
             lst = j.get("list") if isinstance(j.get("list"), list) else []
             total = j.get("total") or j.get("pagecount") or 0
-            if code == 1 and (len(lst) > 0 or (isinstance(total, int) and total > 0)):
+            if (code in (1, "1", 200) or (code is None and len(lst) > 0)) and (len(lst) > 0 or (isinstance(total, int) and total > 0)):
+                for it in lst[:10]:
+                    if isinstance(it, dict):
+                        vn = str(it.get("vod_name") or "")
+                        tn = str(it.get("type_name") or "")
+                        if ADULT_KW.search(vn) or ADULT_KW.search(tn):
+                            res["detail"] = "L1:ADULT_FILTERED"
+                            return res
                 res["l1_ok"] = True
                 res["latencyMs"] = ms
                 l1_items = lst
@@ -537,22 +652,39 @@ def probe_full(url, keywords):
         res["detail"] = "L1失败:%s" % l1_reason
         return res
 
-    # L2: Real search check across configured keywords
+    # L2: Real search check across configured keywords (require title relevance to prevent fake unfiltered responses)
     play_candidates = []
     search_errors = 0
+    fake_unfiltered = 0
+    adult_detected = False
     last_search_err = ""
     for kw in keywords:
-        q_url = "%s?ac=videolist&wd=%s" % (url, urllib.parse.quote(kw))
+        q_url = "%s%sac=videolist&wd=%s" % (url, sep, urllib.parse.quote(kw))
         try:
-            body = _open(q_url, timeout=10).read(524288).decode("utf-8-sig", "replace")
+            body = _open(q_url, timeout=8).read(1048576).decode("utf-8-sig", "replace").lstrip()
             j = json.loads(body)
-            if j.get("code") == 1 and isinstance(j.get("list"), list):
-                lst = j.get("list")
+            lst_val = j.get("list")
+            if (j.get("code") in (1, "1", 200) or (j.get("code") is None and isinstance(lst_val, list))) and isinstance(lst_val, list):
+                lst = lst_val
                 if len(lst) > 0:
-                    res["searchHits"] += 1
-                    for it in lst[:3]:
-                        if isinstance(it, dict) and it.get("vod_play_url"):
-                            play_candidates.extend(extract_m3u8_candidates(it.get("vod_play_url")))
+                    matched_items = []
+                    for it in lst:
+                        if not isinstance(it, dict):
+                            continue
+                        vname = str(it.get("vod_name") or "")
+                        tname = str(it.get("type_name") or "")
+                        if ADULT_KW.search(vname) or ADULT_KW.search(tname):
+                            adult_detected = True
+                        if kw in vname:
+                            matched_items.append(it)
+                    if matched_items:
+                        res["searchHits"] += 1
+                        for it in matched_items[:3]:
+                            if it.get("vod_play_url"):
+                                play_candidates.extend(extract_m3u8_candidates(it.get("vod_play_url")))
+                    else:
+                        fake_unfiltered += 1
+                        last_search_err = "fake_unfiltered_search"
             else:
                 search_errors += 1
                 last_search_err = "code=%s" % j.get("code")
@@ -566,32 +698,23 @@ def probe_full(url, keywords):
             search_errors += 1
             last_search_err = "search_%s" % type(e).__name__
 
-    # Fallback: if search API returned 0 play URLs (e.g., keyword not in small library) but search didn't error on all keywords,
-    # also try fetching 1 detail item from L1 catalog to verify L2/L3 capability
+    if adult_detected:
+        res["l2_ok"] = False
+        res["playDetail"] = "adult_content_filtered"
+        res["detail"] = "L1:%dms L2:ADULT_FILTERED" % res["latencyMs"]
+        return res
+
     if res["searchHits"] > 0:
         res["l2_ok"] = True
-    elif search_errors < len(keywords) and l1_items:
-        # Try ?ac=videolist&ids=<vod_id> from catalog
-        vid = l1_items[0].get("vod_id") if isinstance(l1_items[0], dict) else None
-        if vid:
-            try:
-                body = _open("%s?ac=videolist&ids=%s" % (url, vid), timeout=10).read(524288).decode("utf-8-sig", "replace")
-                j = json.loads(body)
-                lst = j.get("list") if isinstance(j.get("list"), list) else []
-                if lst and isinstance(lst[0], dict) and lst[0].get("vod_play_url"):
-                    play_candidates.extend(extract_m3u8_candidates(lst[0].get("vod_play_url")))
-                    res["l2_ok"] = True
-            except Exception:
-                pass
     else:
-        res["playDetail"] = last_search_err or "search_failed"
+        res["playDetail"] = last_search_err or "search_0_hits"
 
     # If search hit items lacked vod_play_url (came from ac=list style), fetch detail by vod_id
     if res["l2_ok"] and not play_candidates and l1_items:
         vid = l1_items[0].get("vod_id") if isinstance(l1_items[0], dict) else None
         if vid:
             try:
-                body = _open("%s?ac=videolist&ids=%s" % (url, vid), timeout=10).read(524288).decode("utf-8-sig", "replace")
+                body = _open("%s%sac=videolist&ids=%s" % (url, sep, vid), timeout=8).read(1048576).decode("utf-8-sig", "replace").lstrip()
                 j = json.loads(body)
                 for it in (j.get("list") or [])[:2]:
                     if isinstance(it, dict) and it.get("vod_play_url"):
@@ -602,7 +725,7 @@ def probe_full(url, keywords):
     # L3: Stream & Segment verification (try up to 2 candidate play URLs)
     if play_candidates:
         for pu in play_candidates[:2]:
-            ok_s, p_det, p_ms = verify_m3u8_stream(pu, timeout=8)
+            ok_s, p_det, p_ms = verify_m3u8_stream(pu, timeout=6)
             res["playDetail"] = p_det
             if ok_s:
                 res["l3_ok"] = True
@@ -611,7 +734,6 @@ def probe_full(url, keywords):
         res["playDetail"] = "no_play_url"
 
     # Compute quality score (0..100)
-    # L1=25, L2 search hits up to 35, L3 stream verified=25, Latency bonus up to 15
     score = 25 if res["l1_ok"] else 0
     if res["searchTried"] > 0:
         score += int(round(35.0 * (res["searchHits"] / float(res["searchTried"]))))
@@ -628,13 +750,13 @@ def probe_full(url, keywords):
         score += 5
     res["score"] = min(100, score)
 
-    # Overall pass criteria: L1 + L2 + (L3 or high search hit when CDN blocks overseas IP)
-    res["ok"] = bool(res["l1_ok"] and res["l2_ok"] and res["l3_ok"])
+    # Pass criteria: L1 + L2 + L3 (or L1 + L2 with valid M3U8 play URLs when CDN blocks overseas segment fetch)
+    res["ok"] = bool(res["l1_ok"] and res["l2_ok"] and (res["l3_ok"] or (res["searchHits"] >= 1 and len(play_candidates) > 0 and res["playDetail"].startswith(("play_HTTP", "play_timeout", "play_URLError")))))
     res["detail"] = "L1:%dms L2:%d/%d L3:%s S:%d" % (
         res["latencyMs"],
         res["searchHits"],
         res["searchTried"],
-        "OK(%s)" % res["playDetail"] if res["l3_ok"] else "FAIL(%s)" % res["playDetail"],
+        "OK(%s)" % res["playDetail"] if res["l3_ok"] else "WARN(%s)" % res["playDetail"],
         res["score"],
     )
     return res
@@ -646,10 +768,10 @@ def write_report(now_iso, pool, active_sources, newly_added, grace_kept, newly_r
     l2_cnt = sum(1 for s in pool if s.get("l2Ok"))
     l3_cnt = sum(1 for s in pool if s.get("playOk"))
     lines = [
-        "# LibreTV 点播源猎手（仿 lx-hunter）检测报告",
+        "# LibreTV 点播源猎手（仿 lx-hunter v2.1）检测报告",
         "",
         "- **生成时间 (UTC)**：`%s`" % now_iso,
-        "- **候选池总数**：`%d`（L1 目录通过 `%d` / L2 搜索通过 `%d` / L3 播放流通过 `%d`）" % (len(pool), l1_cnt, l2_cnt, l3_cnt),
+        "- **候选池总数**：`%d`（L1 目录通过 `%d` / L2 真实搜索通过 `%d` / L3 播放流通过 `%d`）" % (len(pool), l1_cnt, l2_cnt, l3_cnt),
         "- **本次输出有效订阅源**：`%d` 个（按质量分降序，上限 100）" % len(active_sources),
         "- **搜索测试词**：`%s`" % "、".join(keywords),
         "- **上游发现统计**：Feeds 成功 `%d/%d`（提取 `%d` 条，哈希去重跳过 `%d`）；GitHub 仓库扫描 `%d` 个（状态 `%s`，抓取文件 `%d` 个，提取 `%d` 条）"
@@ -692,15 +814,15 @@ def write_report(now_iso, pool, active_sources, newly_added, grace_kept, newly_r
 
     lines.extend([
         "",
-        "## 3. 未入选 / 失效候选源诊断明细",
+        "## 3. 未入选 / 失效候选源诊断明细（Top 80）",
         "",
         "| 名称 | 状态 | 质量分 | L1 | L2搜索 | L3流校验 | 连续失败 | 接口地址 |",
         "|---|---|---:|---|---|---|---|---|",
     ])
     active_urls = {s["url"] for s in active_sources}
-    for s in sorted(pool, key=lambda x: (-int(x.get("score") or 0), x.get("url") or "")):
-        if s["url"] in active_urls:
-            continue
+    inactive_list = [s for s in pool if s["url"] not in active_urls]
+    inactive_list.sort(key=lambda x: (-int(x.get("score") or 0), x.get("url") or ""))
+    for s in inactive_list[:80]:
         lines.append(
             "| %s | %s | %d | %s | %s | %s | %d | `%s` |"
             % (
@@ -737,7 +859,6 @@ def main():
     retention_sec = float(limits.get("candidate_retention_days") or 7) * 86400.0
     max_output = int(limits.get("max_sources_output") or 100)
 
-    # Read existing OUT to know which sources are currently active & preserve liveSources
     prev_active_urls = set()
     preserved_live_sources = []
     if os.path.exists(OUT):
@@ -752,7 +873,6 @@ def main():
         except Exception:
             pass
 
-    # Load persisted candidates with historical state
     cand_list = []
     if os.path.exists(CAND):
         try:
@@ -768,13 +888,12 @@ def main():
     seed_urls = {normalize(u) for _, u in SEED}
     seed_items = [{"name": clean_name(n, u), "url": normalize(u), "origin": "seed"} for n, u in SEED]
 
-    # Merge by normalized URL, preserving historical metrics from cand_list
     by_url = {}
     for item in cand_list:
         if not isinstance(item, dict):
             continue
         u = normalize(item.get("url"))
-        if not u or is_private_or_invalid_url(u):
+        if not u or is_private_or_invalid_url(u) or is_adult_source(item.get("name"), u):
             continue
         by_url[u] = dict(item)
         by_url[u]["url"] = u
@@ -782,11 +901,12 @@ def main():
 
     for item in seed_items + harvested:
         u = normalize((item or {}).get("url"))
-        if not u or is_private_or_invalid_url(u):
+        n = clean_name((item or {}).get("name"), u)
+        if not u or is_private_or_invalid_url(u) or is_adult_source(n, u):
             continue
         if u not in by_url:
             by_url[u] = {
-                "name": clean_name(item.get("name"), u),
+                "name": n,
                 "url": u,
                 "firstSeen": now_iso,
                 "lastOk": None,
@@ -798,6 +918,10 @@ def main():
                 by_url[u]["firstSeen"] = now_iso
             if u in prev_active_urls:
                 by_url[u]["inSubscription"] = True
+            # Prefer human-readable Chinese/short name over bare hostname
+            cur_name = by_url[u].get("name") or ""
+            if ("." in cur_name or cur_name == u) and "." not in n:
+                by_url[u]["name"] = n
 
     pool = list(by_url.values())
     print(
@@ -805,7 +929,7 @@ def main():
         % (len(pool), len(seed_items), len(cand_list), len(harvested))
     )
 
-    with ThreadPoolExecutor(max_workers=20) as ex:
+    with ThreadPoolExecutor(max_workers=32) as ex:
         probe_results = list(ex.map(lambda s: (s, probe_full(s["url"], keywords)), pool))
 
     updated_pool = []
@@ -839,10 +963,8 @@ def main():
         else:
             new_streak = prev_streak + 1
             s["failStreak"] = new_streak
-            if was_in_sub and new_streak < max_fail_streak:
-                # Grace period: keep in subscription until 3 consecutive failures
+            if was_in_sub and new_streak < max_fail_streak and pr["playDetail"] != "adult_content_filtered":
                 s["inSubscription"] = True
-                # Preserve slight score penalty so healthy sources sort higher
                 s["score"] = max(10, pr["score"])
                 active_candidates.append(s)
                 grace_kept.append("%s(streak=%d)" % (s["name"], new_streak))
@@ -853,17 +975,16 @@ def main():
                 s["inSubscription"] = False
                 status_tag = "DEAD "
 
-        print(
-            "%s %-38s [streak=%d] %-18s %s"
-            % (status_tag, pr["detail"][:38], s["failStreak"], s["name"][:18], u)
-        )
+        if status_tag in ("OK   ", "GRACE") or pr["l1_ok"]:
+            print(
+                "%s %-42s [streak=%d] %-18s %s"
+                % (status_tag, pr["detail"][:42], s["failStreak"], s["name"][:18], u)
+            )
 
-        # Retention check: keep all seeds, active sources, or candidates seen/succeeded within 7 days
         ref_ts = parse_iso_ts(s.get("lastOk")) or parse_iso_ts(s.get("firstSeen")) or now_ts
         if u in seed_urls or s.get("inSubscription") or (now_ts - ref_ts) <= retention_sec:
             updated_pool.append(s)
 
-    # Sort active sources by quality score desc, then latency asc
     active_candidates.sort(
         key=lambda x: (
             0 if x.get("failStreak", 0) == 0 else 1,
@@ -874,7 +995,15 @@ def main():
     )
     active_candidates = active_candidates[:max_output]
 
-    valid_out = [{"name": s["name"], "url": s["url"]} for s in active_candidates]
+    # Deduplicate display names for clean UI rendering
+    seen_names = {}
+    valid_out = []
+    for s in active_candidates:
+        base_n = s["name"]
+        cnt = seen_names.get(base_n, 0) + 1
+        seen_names[base_n] = cnt
+        disp_n = base_n if cnt == 1 else "%s(%d)" % (base_n, cnt)
+        valid_out.append({"name": disp_n, "url": s["url"]})
 
     out = {
         "name": "LibreTV-优质点播源聚合",
