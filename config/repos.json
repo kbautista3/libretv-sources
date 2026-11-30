@@ -1,0 +1,28 @@
+{
+  "description": "LibreTV 点播源猎手（仿 lx-hunter）上游收录配置：精选聚合 JSON 直链 + GitHub 仓库树自动发现",
+  "feeds": [
+    "https://raw.githubusercontent.com/TVboxorg/TVbox/main/dist/official.json",
+    "https://cdn.jsdelivr.net/gh/liu673cn/box@main/m.json",
+    "http://550.3vcn.work/wdjyys.json",
+    "https://tv.203511.xyz/0821.json",
+    "https://700sjro44343.vicp.fun/eggp/0211/tv.json"
+  ],
+  "repos": [
+    "TVboxorg/TVbox",
+    "liu673cn/box",
+    "gaotianliuyun/gao",
+    "YuanHsing/freed"
+  ],
+  "search_keywords": [
+    "我的有罪之人",
+    "向往的冒险",
+    "凡人"
+  ],
+  "limits": {
+    "max_sources_output": 100,
+    "fail_streak_revoke": 3,
+    "candidate_retention_days": 7,
+    "max_candidates_per_repo": 25,
+    "max_file_bytes": 1048576
+  }
+}
